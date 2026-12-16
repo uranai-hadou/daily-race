@@ -1,6 +1,6 @@
 {
- "updatedAt": "2026-12-16T03:15:05.993Z",
- "nextIdx": 9,
+ "updatedAt": "2026-12-16T10:32:12.565Z",
+ "nextIdx": 10,
  "accounts": [
   {
    "id": "a",
@@ -31,6 +31,11 @@
    "name": "神楽",
    "owner": "りょうすけ",
    "price": 4980
+  },
+  {
+   "id": "j",
+   "name": "瑞穂",
+   "owner": ""
   }
  ],
  "sales": {
