@@ -153,6 +153,35 @@
   #monthly tbody tr.mcum td { border-top: 2px solid var(--baseline); border-bottom: 0; font-weight: 700; padding-top: 11px; }
   #monthly .mmo { font-weight: 600; }
 
+  /* 担当者タブ */
+  .who { display: flex; gap: 8px; flex-wrap: wrap; }
+  .who button {
+    font: inherit; font-size: 13.5px; font-weight: 600; padding: 7px 16px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--baseline); background: var(--surface); color: var(--ink-2);
+    display: inline-flex; flex-direction: column; align-items: center; line-height: 1.3;
+  }
+  .who button small { font-size: 11px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .who button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .who button[aria-pressed="true"] small { color: var(--surface); opacity: .75; }
+  .who button:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+  #byOwner .ocell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 72px; }
+  #byOwner th, #byOwner td { padding-left: 8px; padding-right: 8px; }
+  #byOwner thead th { white-space: normal; vertical-align: bottom; }
+  #byOwner thead th .accs { display: block; font-weight: 400; font-size: 10.5px; line-height: 1.4; max-width: 110px; margin-left: auto; }
+  #byOwner .ocell .ov { font-weight: 600; }
+  #byOwner .ocell .ov.oz { color: var(--muted); font-weight: 400; }
+  #byOwner .ocell .os { font-size: 11px; color: var(--muted); }
+  #byOwner .mbar > i { background: var(--ink-2); }
+  #byOwner th.sel, #byOwner td.sel { background: var(--plane); }
+  #byOwner tbody tr.mcum td { border-top: 2px solid var(--baseline); border-bottom: 0; font-weight: 700; padding-top: 11px; }
+  .owner-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+  .owner-chips .lbl { font-size: 11.5px; color: var(--muted); }
+  .owner-chip {
+    border: 1px solid var(--ring); background: transparent; color: var(--ink-2); border-radius: 999px;
+    padding: 4px 12px; font-size: 12.5px; cursor: pointer;
+  }
+  .owner-chip[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); font-weight: 600; }
+
   .empty { text-align: center; color: var(--muted); font-size: 13.5px; padding: 24px 0; }
 
   /* ===== input ===== */
@@ -297,9 +326,14 @@
 
   <!-- ===== ダッシュボード ===== -->
   <div id="view-dash" style="display:flex;flex-direction:column;gap:20px;">
+    <nav class="who" id="who" role="group" aria-label="担当者で絞り込む"></nav>
     <section class="stats" id="stats"></section>
     <section class="card">
-      <h2>月 × アカウント<span class="note">各月の売上を一望(全期間)</span></h2>
+      <h2>担当者別の売上<span class="note">担当アカウントの合計</span></h2>
+      <div class="tbl-scroll" id="byOwner"></div>
+    </section>
+    <section class="card">
+      <h2>月 × アカウント<span class="note" id="monthly-note">各月の売上を一望(全期間)</span></h2>
       <div class="tbl-scroll" id="monthly"></div>
     </section>
     <section class="card">
@@ -339,6 +373,7 @@
 
     <section class="card">
       <h2>アカウント別売上(名前・担当者もここで編集できます)</h2>
+      <nav class="who" id="whoInput" role="group" aria-label="担当者で絞り込む" style="margin-bottom:6px"></nav>
       <div id="accounts"></div>
       <button type="button" class="add-btn" id="addBtn">+ アカウントを追加</button>
       <div class="limit-note" id="limitNote" hidden>色分けの上限(8アカウント)に達しました</div>
@@ -490,6 +525,71 @@ const val = (d, id) => {
   return typeof v === "number" ? v : null;
 };
 const allDates = () => Object.keys(state.sales).sort();
+/* ===== 担当者 ===== */
+const ownerOf = (ac) => (ac.owner || "").trim() || "未設定";
+const WHO_KEY = "kantei-who-v1";
+let who = store.getItem(WHO_KEY) || "all";
+const ownerList = () => [...new Set(state.accounts.map(ownerOf))];
+const fixWho = () => { if (who !== "all" && !ownerList().includes(who)) who = "all"; };
+/* 表示中のアカウント(ci = 色番号。絞り込んでも色は変わらない) */
+const shown = () => { fixWho(); return state.accounts.map((a, i) => ({ ...a, ci: i })).filter(a => who === "all" || ownerOf(a) === who); };
+function setWho(v) {
+  who = v; try { store.setItem(WHO_KEY, v); } catch {}
+  renderDashboard(); renderAccounts();
+}
+function whoButtons(withTotals) {
+  const dates = allDates();
+  const lm = dates.length ? dates[dates.length - 1].slice(0, 7) : "";
+  const mtot = (list) => dates.filter(d => d.slice(0, 7) === lm).reduce((s, d) => s + list.reduce((t, a) => t + (val(d, a.id) || 0), 0), 0);
+  const opts = [{ k: "all", label: "全員", list: state.accounts }, ...ownerList().map(o => ({ k: o, label: o, list: state.accounts.filter(a => ownerOf(a) === o) }))];
+  return opts.map(o => `<button type="button" data-who="${escAttr(o.k)}" aria-pressed="${o.k === who}">${esc(o.label)}${
+    withTotals && lm ? `<small>${Number(lm.slice(5))}月 ${yen(mtot(o.list))}</small>` : `<small>${o.list.length}アカウント</small>`}</button>`).join("");
+}
+for (const id of ["who", "whoInput"]) {
+  document.getElementById(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-who]"); if (b) setWho(b.dataset.who);
+  });
+}
+
+/* 月 × 担当者(全期間) */
+function renderByOwner() {
+  const boxO = document.getElementById("byOwner");
+  const dates = allDates();
+  const owners = ownerList();
+  if (!dates.length || !owners.length) { boxO.innerHTML = `<div class="empty">データなし</div>`; return; }
+  const months = [...new Set(dates.map(d => d.slice(0, 7)))].sort();
+  const accsOf = (o) => state.accounts.filter(a => ownerOf(a) === o);
+  const sum = {}, colMax = {}, cum = {};
+  owners.forEach(o => { colMax[o] = 0; cum[o] = 0; });
+  months.forEach(m => {
+    sum[m] = { total: 0 };
+    owners.forEach(o => sum[m][o] = 0);
+    dates.filter(d => d.slice(0, 7) === m).forEach(d => {
+      owners.forEach(o => accsOf(o).forEach(a => { const v = val(d, a.id) || 0; sum[m][o] += v; sum[m].total += v; }));
+    });
+    owners.forEach(o => { cum[o] += sum[m][o]; if (sum[m][o] > colMax[o]) colMax[o] = sum[m][o]; });
+  });
+  const cumTot = owners.reduce((s, o) => s + cum[o], 0);
+  const sel = (o) => who === o ? "sel" : "";
+  const body = [...months].reverse().map(m => {
+    const tds = owners.map(o => {
+      const v = sum[m][o];
+      const share = sum[m].total ? Math.round(v / sum[m].total * 100) : 0;
+      const w = colMax[o] ? Math.round(v / colMax[o] * 100) : 0;
+      return `<td class="${sel(o)}"><span class="ocell">
+        <span class="ov ${v === 0 ? "oz" : ""}">${v === 0 ? "—" : yen(v)}</span>
+        <span class="mbar"><i style="width:${w}%"></i></span>
+        ${v ? `<span class="os">シェア ${share}%</span>` : ""}
+      </span></td>`;
+    }).join("");
+    return `<tr><td class="mmo">${Number(m.slice(5, 7))}月</td>${tds}<td>${yen(sum[m].total)}</td></tr>`;
+  }).join("");
+  boxO.innerHTML = `<table>
+    <thead><tr><th>月</th>${owners.map(o => `<th class="${sel(o)}">${esc(o)}<span class="accs">${accsOf(o).map(a => `<span style="white-space:nowrap">${esc(a.name)}</span>`).join("・")}</span></th>`).join("")}<th>月合計</th></tr></thead>
+    <tbody>${body}<tr class="mcum"><td class="mmo">累計</td>${owners.map(o => `<td class="${sel(o)}">${yen(cum[o])}</td>`).join("")}<td>${yen(cumTot)}</td></tr></tbody>
+  </table>`;
+}
+
 const ownerHtml = (ac) => ac.owner && ac.owner.trim() ? `<span class="owner">担当 ${esc(ac.owner)}</span>` : "";
 function esc(s) { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 function escAttr(s) { return String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
@@ -740,7 +840,7 @@ function renderMonthly() {
   const boxM = document.getElementById("monthly");
   const dates = allDates();
   if (!dates.length) { boxM.innerHTML = `<div class="empty">データなし</div>`; return; }
-  const accs = state.accounts;
+  const accs = shown();
   const months = [...new Set(dates.map(d => d.slice(0, 7)))].sort();
   const sum = {}, colMax = {};
   accs.forEach(a => colMax[a.id] = 0);
@@ -764,7 +864,7 @@ function renderMonthly() {
       const w = colMax[a.id] ? Math.round(v / colMax[a.id] * 100) : 0;
       return `<td><span class="mcell">
         <span class="mv ${v === 0 ? "mz" : ""}">${v === 0 ? "—" : yen(v)}${lead ? '<span class="mlead">首位</span>' : ""}</span>
-        <span class="mbar"><i style="width:${w}%;background:${colorOf(i)}"></i></span>
+        <span class="mbar"><i style="width:${w}%;background:${colorOf(a.ci)}"></i></span>
       </span></td>`;
     }).join("");
     return `<tr><td class="mmo">${moLabel(m)}<span class="mdays">${sum[m].days}日</span></td>${tds}<td>${yen(sum[m].total)}</td></tr>`;
@@ -773,7 +873,7 @@ function renderMonthly() {
 
   boxM.innerHTML = `<table>
     <thead><tr><th>月</th>${accs.map((a, i) =>
-      `<th><span class="dot" style="background:${colorOf(i)}"></span>${esc(a.name)}</th>`).join("")}<th>月合計</th></tr></thead>
+      `<th><span class="dot" style="background:${colorOf(a.ci)}"></span>${esc(a.name)}</th>`).join("")}<th>月合計</th></tr></thead>
     <tbody>${body}<tr class="mcum"><td class="mmo">累計</td>${cumTds}<td>${yen(cumTot)}</td></tr></tbody>
   </table>`;
 }
@@ -794,13 +894,17 @@ function renderDashboard() {
     return;
   }
 
+  fixWho();
+  document.getElementById("who").innerHTML = whoButtons(true);
+  document.getElementById("monthly-note").textContent = who === "all" ? "各月の売上を一望(全期間)" : `${who}担当のアカウントだけ表示中(全期間)`;
+  renderByOwner();
   renderMonthly();
 
   const latest = dates[dates.length - 1];
   const latestMonth = latest.slice(0, 7);
   const monthDates = dates.filter(d => d.slice(0, 7) === latestMonth);
-  const monthTotals = state.accounts.map((ac, i) => ({
-    ...ac, idx: i,
+  const monthTotals = shown().map((ac) => ({
+    ...ac, idx: ac.ci,
     total: monthDates.reduce((s, d) => s + (val(d, ac.id) || 0), 0),
     yday: val(latest, ac.id),
   }));
@@ -810,11 +914,11 @@ function renderDashboard() {
 
   document.getElementById("updated").textContent =
     `最終更新: ${jpDateFull(latest)}(${weekday(latest)})の売上まで反映`;
-  document.getElementById("rank-note").textContent = `${lm}月の累計売上で順位づけ`;
+  document.getElementById("rank-note").textContent = `${lm}月の累計売上で順位づけ` + (who === "all" ? "" : `(${who}担当のみ)`);
 
-  const ydayTotal = state.accounts.reduce((s, ac) => s + (val(latest, ac.id) || 0), 0);
+  const ydayTotal = shown().reduce((s, ac) => s + (val(latest, ac.id) || 0), 0);
   const prev = dates[dates.length - 2];
-  const prevTotal = prev ? state.accounts.reduce((s, ac) => s + (val(prev, ac.id) || 0), 0) : null;
+  const prevTotal = prev ? shown().reduce((s, ac) => s + (val(prev, ac.id) || 0), 0) : null;
   const monthTotal = monthTotals.reduce((s, r) => s + r.total, 0);
   const delta = prevTotal != null ? ydayTotal - prevTotal : null;
   const deltaHtml = delta == null ? "" :
@@ -822,19 +926,20 @@ function renderDashboard() {
       ? `<span class="delta-up">+${yen(delta)}</span> 前日比`
       : `<span class="delta-down">−${yen(-delta)}</span> 前日比`;
 
+  const scope = who === "all" ? "" : `${esc(who)}担当 · `;
   document.getElementById("stats").innerHTML = `
     <div class="card stat">
-      <div class="label">直近(${jpDate(latest)})の合計売上</div>
+      <div class="label">${scope}直近(${jpDate(latest)})の合計売上</div>
       <div class="value">${yen(ydayTotal)}</div>
       <div class="sub">${deltaHtml}</div>
     </div>
     <div class="card stat">
-      <div class="label">${lm}月の合計売上</div>
+      <div class="label">${scope}${lm}月の合計売上</div>
       <div class="value">${yen(monthTotal)}</div>
       <div class="sub">${monthDates.length}日分</div>
     </div>
     <div class="card stat">
-      <div class="label">現在の首位</div>
+      <div class="label">${scope}現在の首位</div>
       <div class="value leader-chip"><span class="dot" style="background:${colorOf(leader.idx)}"></span>${esc(leader.name) || "—"}</div>
       <div class="sub">${lm}月累計 ${yen(leader.total)}</div>
     </div>`;
@@ -859,15 +964,15 @@ function renderDashboard() {
     </div>`;
   }).join("");
 
-  document.getElementById("legend").innerHTML = state.accounts.map((ac, i) =>
-    `<span class="key"><i style="background:${colorOf(i)}"></i>${esc(ac.name)}</span>`).join("");
+  document.getElementById("legend").innerHTML = shown().map((ac) =>
+    `<span class="key"><i style="background:${colorOf(ac.ci)}"></i>${esc(ac.name)}</span>`).join("");
 
   const desc = [...dates].reverse();
   document.getElementById("tbl").innerHTML = `
   <table>
-    <thead><tr><th>日付</th>${state.accounts.map(a => `<th>${esc(a.name)}</th>`).join("")}<th>合計</th></tr></thead>
+    <thead><tr><th>日付</th>${shown().map(a => `<th>${esc(a.name)}</th>`).join("")}<th>合計</th></tr></thead>
     <tbody>${desc.map(d => {
-      const vals = state.accounts.map(a => val(d, a.id));
+      const vals = shown().map(a => val(d, a.id));
       const present = vals.filter(v => v != null);
       const mx = present.length ? Math.max(...present) : 0;
       const sum = present.reduce((s, v) => s + v, 0);
@@ -891,7 +996,7 @@ function drawChart() {
   } else {
     ds = rangeN === Infinity ? dates : dates.slice(-rangeN);
   }
-  const definedVals = ds.flatMap(d => state.accounts.map(ac => val(d, ac.id))).filter(v => v != null);
+  const definedVals = ds.flatMap(d => shown().map(ac => val(d, ac.id))).filter(v => v != null);
   const max = definedVals.length ? Math.max(...definedVals, 1) : 1;
   const ticks = niceTicks(max);
   const top = ticks[ticks.length - 1];
@@ -912,8 +1017,8 @@ function drawChart() {
 
   const surface = css("--surface");
   const endYs = [];
-  state.accounts.forEach((ac, ai) => {
-    const c = colorOf(ai);
+  shown().forEach((ac) => {
+    const c = colorOf(ac.ci);
     const segs = [];
     let cur = [];
     ds.forEach((d, i) => {
@@ -973,7 +1078,7 @@ svg.addEventListener("pointermove", (e) => {
   crosshair = el("line", { x1: x(best), x2: x(best), y1: PAD.t, y2: H - PAD.b, stroke: css("--baseline"), "stroke-width": 1 });
   svg.insertBefore(crosshair, svg.querySelector("#hover-zone"));
 
-  const rows = state.accounts.map((ac, i) => ({ name: ac.name, v: val(d, ac.id), c: colorOf(i) }))
+  const rows = shown().map((ac) => ({ name: ac.name, v: val(d, ac.id), c: colorOf(ac.ci) }))
     .filter(row => row.v != null)
     .sort((a, b) => b.v - a.v);
   if (!rows.length) { hideTip(); return; }
@@ -1047,7 +1152,12 @@ const limitNote = document.getElementById("limitNote");
 const saveBtn = document.getElementById("saveBtn");
 
 function renderAccounts() {
+  fixWho();
+  document.getElementById("whoInput").innerHTML = whoButtons(false);
+  /* 一度使った担当者名は覚えておく(最後のアカウントを付け替えても選択肢から消えない) */
+  const owners = knownOwners();
   accountsEl.innerHTML = state.accounts.map((ac, i) => {
+    if (who !== "all" && ownerOf(ac) !== who) return "";
     const d = draft[ac.id] || (draft[ac.id] = { items: [{ p: defaultPrice(ac), q: 0 }], skip: false });
     const presets = PRICE_PRESETS;
     return `
@@ -1061,8 +1171,10 @@ function renderAccounts() {
     <div class="acc-body">
       <div class="owner-wrap">
         <span class="prefix">担当</span>
-        <input type="text" class="owner" data-field="owner" value="${escAttr(ac.owner)}" placeholder="名前">
+        <input type="text" class="owner" data-field="owner" value="${escAttr(ac.owner)}" placeholder="名前(下から選ぶか入力)">
       </div>
+        ${owners.length ? `<div class="owner-chips"><span class="lbl">担当を選ぶ:</span>${owners.map(o =>
+          `<button type="button" class="owner-chip" data-owner="${escAttr(o)}" aria-pressed="${(ac.owner || "").trim() === o}">${esc(o)}</button>`).join("")}</div>` : ""}
       <div class="items ${d.skip ? "disabled" : ""}">
         ${d.items.map((it, idx) => `
         <div class="item-row" data-idx="${idx}">
@@ -1107,6 +1219,18 @@ function resetSaveBtn() {
   saveBtn.textContent = "この日の売上を保存(グラフに即反映)";
 }
 
+const OWNERS_KEY = "kantei-owners-v1";
+function knownOwners() {
+  let known = [];
+  try { known = JSON.parse(store.getItem(OWNERS_KEY)) || []; } catch {}
+  return [...new Set([...known, ...state.accounts.map(a => (a.owner || "").trim())].filter(Boolean))];
+}
+function rememberOwners() { try { store.setItem(OWNERS_KEY, JSON.stringify(knownOwners())); } catch {} }
+rememberOwners();
+/* 担当の手入力は、欄から離れたときに選択肢とダッシュボードへ反映(変換中に書き換えない) */
+accountsEl.addEventListener("change", (e) => {
+  if (e.target.matches("input.owner")) { rememberOwners(); renderAccounts(); renderDashboard(); }
+});
 accountsEl.addEventListener("input", (e) => {
   const row = e.target.closest(".acc-row"); if (!row) return;
   const ac = state.accounts.find(a => a.id === row.dataset.id); if (!ac) return;
@@ -1138,6 +1262,13 @@ accountsEl.addEventListener("focusin", (e) => {
 
 accountsEl.addEventListener("click", (e) => {
   const row0 = e.target.closest(".acc-row");
+  /* 担当者をタップで選択 */
+  const oc = e.target.closest(".owner-chip");
+  if (oc && row0) {
+    const ac = state.accounts.find(a => a.id === row0.dataset.id);
+    if (ac) { rememberOwners(); ac.owner = oc.dataset.owner; saveState(); queuePush(); renderAccounts(); renderDashboard(); }
+    return;
+  }
   /* 単価ボタン: 同じ単価の行があれば+1件、なければ行を足す(空の行があればそこを使う) */
   const chip = e.target.closest(".chip");
   if (chip && row0) {
@@ -1204,7 +1335,7 @@ addBtn.addEventListener("click", () => {
   const usedIds = new Set(state.accounts.map(a => a.id));
   let id;
   do { id = idFor(state.nextIdx); state.nextIdx += 1; } while (usedIds.has(id));
-  state.accounts.push({ id, name: "", owner: "" });
+  state.accounts.push({ id, name: "", owner: who === "all" ? "" : who });
   draft[id] = { items: [{ p: PRICE_PRESETS[0], q: 0 }], skip: false };
   saveState();
   queuePush();
