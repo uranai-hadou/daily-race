@@ -182,6 +182,27 @@
   }
   .owner-chip[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); font-weight: 600; }
 
+  /* 運用メンバーの管理 */
+  .member-list { display: flex; flex-wrap: wrap; gap: 8px; }
+  .member {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 999px;
+    border: 1px solid var(--baseline); background: var(--surface); font-size: 13.5px; font-weight: 600;
+  }
+  .member small { font-weight: 400; color: var(--muted); font-size: 11px; }
+  .member .mdel {
+    border: 1px solid var(--ring); background: transparent; color: var(--muted); border-radius: 999px;
+    padding: 2px 9px; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .member .mdel.armed { border-color: var(--danger); color: var(--danger); font-weight: 700; }
+  .member-add { display: flex; gap: 8px; margin-top: 12px; }
+  .member-add input { flex: 1 1 auto; min-width: 0; }
+  .member-add button {
+    flex: none; border: 1px solid var(--ink); background: var(--ink); color: var(--surface);
+    border-radius: 8px; padding: 8px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .member-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  .member-msg { font-size: 12px; color: var(--danger); margin-top: 6px; }
+
   .empty { text-align: center; color: var(--muted); font-size: 13.5px; padding: 24px 0; }
 
   /* ===== input ===== */
@@ -372,6 +393,17 @@
     </section>
 
     <section class="card">
+      <h2>運用メンバー<span class="note">追加・削除すると全員の画面に反映</span></h2>
+      <div class="member-list" id="memberList"></div>
+      <div class="member-add">
+        <input type="text" id="memberName" placeholder="追加する人の名前" autocomplete="off">
+        <button type="button" id="memberAdd">+ 追加</button>
+      </div>
+      <div class="member-msg" id="memberMsg" hidden></div>
+      <div class="member-note">削除しても売上の記録は消えません。その人が担当していたアカウントは「未設定」になるので、下で別の人に付け替えてください。</div>
+    </section>
+
+    <section class="card">
       <h2>アカウント別売上(名前・担当者もここで編集できます)</h2>
       <nav class="who" id="whoInput" role="group" aria-label="担当者で絞り込む" style="margin-bottom:6px"></nav>
       <div id="accounts"></div>
@@ -510,6 +542,18 @@ if (!state || !Array.isArray(state.accounts) || typeof state.sales !== "object" 
 if (typeof state.nextIdx !== "number") state.nextIdx = BAKED.nextIdx;
 /* items: 日ごと・アカウントごとの売上内訳(合算前の金額リスト)。この端末にのみ保存 */
 if (!state.items || typeof state.items !== "object") state.items = {};
+/* owners: 運用メンバー(担当者)の名簿。data.json で全員と共有する */
+const cleanName = (v) => String(v || "").replace(/\s+/g, " ").trim();
+function ensureOwners() {
+  if (!Array.isArray(state.owners)) {
+    let known = [];
+    try { known = JSON.parse(store.getItem("kantei-owners-v1")) || []; } catch {}
+    state.owners = known;
+  }
+  /* アカウントに付いている担当者は名簿にも必ず載せる */
+  state.owners = [...new Set([...state.owners, ...state.accounts.map(a => a.owner)].map(cleanName).filter(Boolean))];
+}
+ensureOwners();
 
 const saveState = () => store.setItem(KEY, JSON.stringify(state));
 saveState();
@@ -529,7 +573,11 @@ const allDates = () => Object.keys(state.sales).sort();
 const ownerOf = (ac) => (ac.owner || "").trim() || "未設定";
 const WHO_KEY = "kantei-who-v1";
 let who = store.getItem(WHO_KEY) || "all";
-const ownerList = () => [...new Set(state.accounts.map(ownerOf))];
+const ownerList = () => {
+  const list = [...state.owners];
+  state.accounts.map(ownerOf).forEach(o => { if (!list.includes(o)) list.push(o); });
+  return list;
+};
 const fixWho = () => { if (who !== "all" && !ownerList().includes(who)) who = "all"; };
 /* 表示中のアカウント(ci = 色番号。絞り込んでも色は変わらない) */
 const shown = () => { fixWho(); return state.accounts.map((a, i) => ({ ...a, ci: i })).filter(a => who === "all" || ownerOf(a) === who); };
@@ -645,7 +693,10 @@ function adoptCloud(data) {
   state.accounts = data.accounts;
   state.sales = data.sales;
   if (typeof data.nextIdx === "number") state.nextIdx = data.nextIdx;
+  if (Array.isArray(data.owners)) state.owners = data.owners;
+  ensureOwners();
   saveState();
+  if (typeof renderMembers === "function") renderMembers();
   return true;
 }
 
@@ -673,6 +724,7 @@ async function cloudPush() {
     const payload = {
       updatedAt: new Date().toISOString(),
       nextIdx: state.nextIdx,
+      owners: state.owners,
       accounts: state.accounts,
       sales: state.sales,
     };
@@ -1219,14 +1271,57 @@ function resetSaveBtn() {
   saveBtn.textContent = "この日の売上を保存(グラフに即反映)";
 }
 
-const OWNERS_KEY = "kantei-owners-v1";
-function knownOwners() {
-  let known = [];
-  try { known = JSON.parse(store.getItem(OWNERS_KEY)) || []; } catch {}
-  return [...new Set([...known, ...state.accounts.map(a => (a.owner || "").trim())].filter(Boolean))];
+/* 担当の選択肢 = 運用メンバー名簿 */
+const knownOwners = () => state.owners;
+/* 手入力された新しい名前は名簿に追加 */
+function rememberOwners() { const n = state.owners.length; ensureOwners(); if (state.owners.length !== n) saveState(); renderMembers(); }
+
+/* ===== 運用メンバーの追加・削除 ===== */
+const memberList = document.getElementById("memberList");
+const memberName = document.getElementById("memberName");
+const memberMsg = document.getElementById("memberMsg");
+const showMemberMsg = (t) => { memberMsg.textContent = t; memberMsg.hidden = !t; };
+function renderMembers() {
+  memberList.innerHTML = state.owners.length ? state.owners.map(o => {
+    const n = state.accounts.filter(a => cleanName(a.owner) === o).length;
+    return `<span class="member">${esc(o)}<small>${n}アカウント</small><button type="button" class="mdel" data-name="${escAttr(o)}" aria-label="${escAttr(o)}を削除">✕</button></span>`;
+  }).join("") : `<span class="member-note" style="margin:0">まだ誰もいません。下から追加してください。</span>`;
 }
-function rememberOwners() { try { store.setItem(OWNERS_KEY, JSON.stringify(knownOwners())); } catch {} }
-rememberOwners();
+function addMember() {
+  const v = cleanName(memberName.value);
+  if (!v) return;
+  if (v === "未設定") { showMemberMsg("「未設定」は名前として使えません"); return; }
+  if (state.owners.includes(v)) { showMemberMsg(`${v} はすでにいます`); return; }
+  showMemberMsg("");
+  state.owners.push(v);
+  memberName.value = "";
+  saveState(); queuePush();
+  renderMembers(); renderAccounts(); renderDashboard();
+}
+document.getElementById("memberAdd").addEventListener("click", addMember);
+memberName.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addMember(); } });
+memberList.addEventListener("click", (e) => {
+  const b = e.target.closest(".mdel"); if (!b) return;
+  const name = b.dataset.name;
+  if (!b.classList.contains("armed")) {
+    renderMembers();
+    const nb = memberList.querySelector(`.mdel[data-name="${CSS.escape(name)}"]`);
+    const n = state.accounts.filter(a => cleanName(a.owner) === name).length;
+    nb.classList.add("armed");
+    nb.textContent = n ? `本当に削除?(${n}アカウントが未設定に)` : "本当に削除?";
+    return;
+  }
+  state.owners = state.owners.filter(o => o !== name);
+  state.accounts.forEach(a => { if (cleanName(a.owner) === name) a.owner = ""; });
+  if (who === name) setWho("all");
+  showMemberMsg("");
+  saveState(); queuePush();
+  renderMembers(); renderAccounts(); renderDashboard();
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".mdel") && memberList.querySelector(".mdel.armed")) renderMembers();
+});
+renderMembers();
 /* 担当の手入力は、欄から離れたときに選択肢とダッシュボードへ反映(変換中に書き換えない) */
 accountsEl.addEventListener("change", (e) => {
   if (e.target.matches("input.owner")) { rememberOwners(); renderAccounts(); renderDashboard(); }
@@ -1318,6 +1413,7 @@ accountsEl.addEventListener("click", (e) => {
   saveState();
   queuePush();
   renderAccounts();
+  renderMembers();
 });
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".del")) {
